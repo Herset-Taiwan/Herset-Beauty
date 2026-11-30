@@ -29,11 +29,11 @@ from line_notify import send_line_order_notify
 from line_notify import send_line_message_notify
 
 from landing_module import register_landing_module
+from homepage_cache import PublicDataCache
 
-_banner_cache = {
-    "data": None,
-    "ts": 0
-}
+_homepage_products_cache = PublicDataCache(30)
+_homepage_bundles_cache = PublicDataCache(30)
+_banner_cache = PublicDataCache(300)
 
 # ===== Supabase execute() 相容補丁（完整版）=====
 try:
@@ -546,6 +546,9 @@ def _refresh_wallet_badge(member_id: str) -> None:
 
 @app.before_request
 def _ensure_wallet_badge():
+    # Static assets don't display balances; real pages/checkout still refresh.
+    if request.endpoint == "static" or request.path == "/favicon.ico":
+        return None
     mid = session.get("member_id")
     if mid:
         _refresh_wallet_badge(mid)
@@ -599,21 +602,15 @@ supabase: Client = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 import time
 
 def get_active_banners():
-    global _banner_cache
+    def load():
+        res = (supabase.table("banners")
+               .select("*")
+               .eq("is_active", True)
+               .order("sort_order")
+               .execute())
+        return res.data or []
 
-    if _banner_cache["data"] and time.time() - _banner_cache["ts"] < 300:
-        return _banner_cache["data"]
-
-    res = (supabase.table("banners")
-           .select("*")
-           .eq("is_active", True)
-           .order("sort_order")
-           .execute())
-
-    _banner_cache["data"] = res.data or []
-    _banner_cache["ts"] = time.time()
-
-    return _banner_cache["data"]
+    return _banner_cache.get(load)
 
 
 # ✅ 郵件設定
@@ -731,10 +728,14 @@ def debug_outbound_ip():
 def index():
     category = request.args.get('category')
 
-    # 先抓全部商品
+    # Only public catalog data is cached; cart/member/payment data is not.
+    def load_products():
+        res = (supabase.table("products").select("*")
+               .not_.is_("is_hidden", "true").execute())
+        return res.data or []
+
     try:
-        res = supabase.table("products").select("*").execute()
-        products = res.data or []
+        products = _homepage_products_cache.get(load_products)
     except Exception as e:
         app.logger.error(f"[index] products error: {e}")
         products = []
@@ -743,12 +744,15 @@ def index():
     products = [p for p in products if not (p.get('is_hidden') is True)]
 
     # 撈出所有套組，做 (shell_product_id -> bundle資料) 對照
-    bres = (
-        supabase.table("bundles")
-        .select("id, price, compare_at, shell_product_id")
-        .execute()
-    )
-    bundles = bres.data or []
+    def load_bundles():
+        bres = (
+            supabase.table("bundles")
+            .select("id, price, compare_at, shell_product_id")
+            .execute()
+        )
+        return bres.data or []
+
+    bundles = _homepage_bundles_cache.get(load_bundles)
     shell_to_bundle = {b["shell_product_id"]: b for b in bundles if b.get("shell_product_id")}
 
     # 把套組價資訊加到對應殼商品上，給前端好判斷
@@ -7311,15 +7315,8 @@ def member_messages():
 #全站共用留言has_new_reply
 @app.context_processor
 def inject_has_new_reply():
-    try:
-        res = supabase.table(...).execute()
-        return {"has_new_reply": bool(res.data)}
-    except Exception as e:
-        app.logger.error(f"[inject_has_new_reply] error: {e}")
-        return {"has_new_reply": False}
-        has_reply = len(res.data) > 0
-
-    return dict(has_new_reply=has_reply)
+    # check_member_messages already refreshes this flag with a 60-second TTL.
+    return {"has_new_reply": bool(session.get("has_new_reply", False))}
 
 register_landing_module(app, supabase, TW, generate_merchant_trade_no)
 
