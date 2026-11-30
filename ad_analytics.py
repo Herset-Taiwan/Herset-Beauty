@@ -263,6 +263,8 @@ def summarize(visits, pages, links, orders):
     return dict(visits=len(visits), visitors=len({v['visitor_id'] for v in visits}), views=len(pages),
         continued=sum(g['continued'] for g in groups.values()), checkout=sum(g['checkout'] for g in groups.values()),
         orders=len(all_ids), paid=len(paid_ids), revenue=revenue, buyers=len(buyers),
+        sources=sorted(Counter(v.get('source') or '未標記' for v in visits).items(), key=lambda row: -row[1]),
+        devices=sorted(Counter(v.get('device') or '未標記' for v in visits).items(), key=lambda row: -row[1]),
         groups=list(groups.values()), daily=sorted(daily.items()),
         paths=[dict(path=k, views=v['views'], visits=len(v['visits']), seconds=round(v['seconds']/v['views']), scroll=round(v['scroll']/v['views'])) for k,v in sorted(paths.items(), key=lambda item: -item[1]['views'])],
         details=sorted(details, key=lambda row: row['time'], reverse=True)[:100])
@@ -339,6 +341,7 @@ def report():
         error = '統計尚未就緒：請確認已執行建表檔、設定伺服器專用金鑰並重新部署。這不影響購物與付款。'
         current_app.logger.warning('Ad analytics report unavailable')
     response = current_app.make_response(render_template('admin_ad_performance.html', data=data, plans=plans, error=error,
-        truncated=truncated, csrf=csrf, start=start_text, end=end_text, source=source, campaign=campaign))
+        truncated=truncated, csrf=csrf, start=start_text, end=end_text, source=source, campaign=campaign,
+        generated_at=datetime.now(TW).strftime('%m/%d %H:%M')))
     response.headers['Cache-Control'] = 'private, no-store'
     return response

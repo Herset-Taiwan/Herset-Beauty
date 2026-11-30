@@ -123,6 +123,26 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual((report['visitors'], report['visits'], report['views']), (1,2,2))
         self.assertEqual((report['continued'], report['checkout'], report['orders'], report['paid'], report['revenue']), (1,1,2,1,600))
         self.assertEqual(report['daily'], [('2026-11-30', 2)])
+        self.assertEqual(report['sources'], [('ig', 1), ('fb', 1)])
+        self.assertEqual(report['devices'], [('手機', 1), ('桌機／平板', 1)])
+
+    def test_redesigned_report_keeps_private_forms_and_safe_chart_payload(self):
+        from flask import render_template
+        import json
+        import re
+        data = analytics.summarize([], [], [], [])
+        data['sources'] = [('</script><script>alert(1)</script>', 1)]
+        with self.app.test_request_context('/'):
+            html = render_template('admin_ad_performance.html', data=data, plans=[], error=None,
+                truncated=False, csrf='test-csrf', start='2026-11-21', end='2026-11-30',
+                source='', campaign='', generated_at='11/30 17:30')
+        payload = re.search(r'id="report-chart-data">(.*?)</script>', html, re.S).group(1)
+        self.assertNotIn('</script>', payload)
+        self.assertEqual(json.loads(payload)['visits'], 0)
+        self.assertIn('name="csrf" value="test-csrf"', html)
+        self.assertEqual(html.count('data-panel='), 4)
+        self.assertIn('data-journey-filter="continued"', html)
+        self.assertNotIn('http://cdn', html)
 
     def test_old_tab_beacon_never_changes_new_campaign_cookie(self):
         old_token = self.post().json['visit_token']
