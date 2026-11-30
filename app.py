@@ -2417,7 +2417,7 @@ def admin_announcement_create():
     is_active = bool(request.form.get("is_active"))  # checkbox: on/None
 
     if not title and not content:
-        flash(("error", "請至少輸入標題或內容"))
+        flash("請至少輸入標題或內容", "error")
         return redirect("/admin0363/announcements/new")
 
     data = {
@@ -2429,7 +2429,7 @@ def admin_announcement_create():
     }
     supabase.table("announcements").insert(data).execute()
 
-    flash(("success", "公告已新增"))
+    flash("公告已新增", "success")
     return redirect("/admin0363/features/announcements")
 
 
@@ -2442,7 +2442,7 @@ def admin_announcement_edit(ann_id):
     row = (supabase.table("announcements")
            .select("*").eq("id", ann_id).single().execute().data)
     if not row:
-        flash(("error", "找不到公告"))
+        flash("找不到公告", "error")
         return redirect("/admin0363/features/announcements")
     return render_template("admin_announcement_form.html", mode="edit", ann=row)
 
@@ -2465,7 +2465,7 @@ def admin_announcement_update(ann_id):
         "is_active": is_active
     }).eq("id", ann_id).execute()
 
-    flash(("success", "公告已更新"))
+    flash("公告已更新", "success")
     return redirect("/admin0363/features/announcements")
 
 # 後台：公告清單（JSON）

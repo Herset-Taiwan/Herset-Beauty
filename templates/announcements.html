@@ -19,6 +19,8 @@
     .back{background:#9ca3af;color:#fff;text-decoration:none;padding:8px 14px;border-radius:10px;box-shadow:var(--shadow)}
     .btn{background:var(--pink);color:#fff;text-decoration:none;padding:10px 14px;border-radius:10px;box-shadow:var(--shadow);font-weight:800}
     .empty{background:var(--card);border:1px dashed var(--border);border-radius:var(--radius);padding:28px;text-align:center;color:#6b7280}
+    .ann-notice{margin:0 0 16px;padding:12px 16px;border:1px solid #bbdfc5;border-radius:12px;background:#edf8f0;color:#24643a;overflow-wrap:anywhere}
+    .ann-notice-error{border-color:#f0c4cc;background:#fff1f3;color:#9d2840}
   </style>
 </head>
 <body>
@@ -35,6 +37,17 @@
       <a class="back" href="/admin0363/dashboard">← 返回後台</a>
     </div>
   </div>
+
+    {% with notices = get_flashed_messages(with_categories=true) %}
+      {% for category, message in notices %}
+        {# Also consume pending notices saved by the previous tuple-style code. #}
+        {% if message is sequence and message is not string and message|length == 2 %}
+          {% set category = message[0] %}
+          {% set message = message[1] %}
+        {% endif %}
+        <div class="ann-notice{% if category in ['error', 'danger'] %} ann-notice-error{% endif %}" role="status">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
 
     <a class="btn" href="/admin0363/announcements/new">＋ 新增公告</a>
 
