@@ -18,6 +18,9 @@ class AnalyticsTests(unittest.TestCase):
         self.patcher = patch.object(analytics, 'database', return_value=self.db)
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
+        gate_patch = patch.object(analytics, '_collection_gate', analytics.CollectionGate())
+        gate_patch.start()
+        self.addCleanup(gate_patch.stop)
 
     def post(self, body=None, **headers):
         return self.client.post('/analytics/collect', base_url='https://herset.co', json=body or self.body,
@@ -134,6 +137,28 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual(response.status_code, 303)
         self.assertFalse(self.post().json['ok'])
         self.db.table.assert_not_called()
+
+    def test_collection_abuse_limit_never_queries_database(self):
+        with patch.object(analytics._collection_gate, 'admit', return_value=False):
+            response = self.post()
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.headers['Retry-After'], '60')
+        self.db.table.assert_not_called()
+
+    def test_rate_gate_is_bounded_and_recovers(self):
+        clock = [0]
+        gate = analytics.CollectionGate(clock=lambda: clock[0])
+        for _ in range(20):
+            self.assertTrue(gate.admit('visitor'))
+        self.assertFalse(gate.admit('visitor'))
+        clock[0] = 61
+        self.assertTrue(gate.admit('visitor'))
+        self.assertEqual(len(gate.requests), 1)
+        fresh = analytics.CollectionGate(clock=lambda: 0)
+        for i in range(120):
+            self.assertTrue(fresh.admit(str(i), new_visit=True))
+        self.assertFalse(fresh.admit('over-limit', new_visit=True))
+        self.assertLessEqual(len(fresh.visitors), 120)
 
     def test_tracking_added_without_moving_existing_checkout_logic(self):
         root = Path(__file__).parent

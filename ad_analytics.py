@@ -6,9 +6,10 @@ import re
 import secrets
 import uuid
 import hashlib
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from threading import Lock
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session
@@ -19,6 +20,44 @@ TW = ZoneInfo('Asia/Taipei')
 _client = None
 _lock = Lock()
 PAGE_LIMIT = 20000
+
+
+class CollectionGate:
+    """Bounded, process-local abuse protection. No IP or device fingerprint storage."""
+    def __init__(self, clock=monotonic):
+        self.clock = clock
+        self.lock = Lock()
+        self.requests = deque()
+        self.starts = deque()
+        self.visitors = {}
+
+    def admit(self, identity, new_visit=False):
+        now = self.clock()
+        with self.lock:
+            for queue in (self.requests, self.starts):
+                while queue and queue[0] <= now - 60:
+                    queue.popleft()
+            for key in list(self.visitors):
+                queue = self.visitors[key]
+                while queue and queue[0] <= now - 60:
+                    queue.popleft()
+                if not queue:
+                    del self.visitors[key]
+            if len(self.requests) >= 600 or (new_visit and len(self.starts) >= 120):
+                return False
+            if identity not in self.visitors and len(self.visitors) >= 2000:
+                return False
+            queue = self.visitors.setdefault(identity, deque())
+            if len(queue) >= 20:
+                return False
+            queue.append(now)
+            self.requests.append(now)
+            if new_visit:
+                self.starts.append(now)
+            return True
+
+
+_collection_gate = CollectionGate()
 
 
 def database():
@@ -105,9 +144,13 @@ def collect():
     new_campaign = not engagement and attribution['campaign'] and (not visit or any(attribution[k] != visit.get(k) for k in attribution))
     if not visit and not attribution['campaign']:
         return private_response({'ok': False})
+    visitor = cookie_data('herset_ad_visitor', 180 * 86400) or str(uuid.uuid4())
+    if not _collection_gate.admit(visit['id'] if visit else visitor, bool(not visit or new_campaign)):
+        response = private_response({'ok': False}, 429)
+        response.headers['Retry-After'] = '60'
+        return response
     try:
         db = database()
-        visitor = cookie_data('herset_ad_visitor', 180 * 86400) or str(uuid.uuid4())
         if not visit or new_campaign:
             visit = dict(id=str(uuid.uuid4()), **attribution)
             db.table('ad_visits').insert(dict(
