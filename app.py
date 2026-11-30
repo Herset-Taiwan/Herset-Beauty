@@ -31,6 +31,7 @@ from line_notify import send_line_message_notify
 from landing_module import register_landing_module
 from homepage_cache import PublicDataCache
 from meta_tracking import session_purchase
+from ad_analytics import bp as ad_analytics_bp, link_order as link_ad_order
 
 _homepage_products_cache = PublicDataCache(30)
 _homepage_bundles_cache = PublicDataCache(30)
@@ -70,6 +71,7 @@ load_dotenv()
 
 # --- after load_dotenv() ---
 app = Flask(__name__, static_folder="static", template_folder="templates")
+app.register_blueprint(ad_analytics_bp)
 
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -548,7 +550,7 @@ def _refresh_wallet_badge(member_id: str) -> None:
 @app.before_request
 def _ensure_wallet_badge():
     # Static assets don't display balances; real pages/checkout still refresh.
-    if request.endpoint == "static" or request.path == "/favicon.ico":
+    if request.endpoint == "static" or request.path in ("/favicon.ico", "/analytics/collect"):
         return None
     mid = session.get("member_id")
     if mid:
@@ -4627,6 +4629,7 @@ def checkout():
     session.pop('cart_discount', None)
     session['current_trade_no'] = merchant_trade_no
     session['meta_checkout_order_id'] = order_id
+    link_ad_order(order_id)
     session.pop('checkout_address', None)
 
     # 9) 導向選擇付款頁
@@ -7188,7 +7191,7 @@ def check_member_messages():
     p = request.path or ""
     if (
         p.startswith("/static/") or p == "/favicon.ico" or
-        p.startswith("/health") or p.startswith("/ping")
+        p.startswith("/health") or p.startswith("/ping") or p == "/analytics/collect"
     ):
         return None
 

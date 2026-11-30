@@ -8,6 +8,7 @@ import unicodedata
 from PIL import Image, ImageOps
 from datetime import datetime
 from flask import render_template, request, jsonify, session, redirect, flash
+from ad_analytics import link_order as link_ad_order
 
 
 def register_landing_module(app, supabase, TW, generate_merchant_trade_no):
@@ -665,6 +666,7 @@ def register_landing_module(app, supabase, TW, generate_merchant_trade_no):
         session["current_trade_no"] = merchant_trade_no
         session["pending_order_id"] = order_id
         session["meta_checkout_order_id"] = order_id
+        link_ad_order(order_id)
 
         return jsonify({
             "ok": True,

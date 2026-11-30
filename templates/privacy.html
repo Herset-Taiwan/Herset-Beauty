@@ -123,6 +123,18 @@
         其使用行為將受該第三方之隱私政策約束。
       </p>
 
+      <div class="note">
+        <strong>官網廣告成效統計</strong>
+        <p>我們使用隨機識別碼統計廣告來源標記、進站時間、公開頁面瀏覽順序、頁面可見時間、捲動比例及是否建立／完成付款訂單。
+        此統計不收集表單內容、姓名、電話、完整網址查詢參數或 IP，且不將上述瀏覽明細傳送給 Meta。
+        瀏覽器識別 Cookie 最長 180 天，單次進站 Cookie 為 30 分鐘。此功能尊重瀏覽器 DNT／GPC 設定。
+        停用只影響官網自有統計，不影響購物車、購物金與結帳，也不會變更第三方工具的設定。</p>
+        <p>目前狀態：{{ '已停用官網廣告成效統計' if request.cookies.get('herset_analytics_optout') == '1' else '未停用（仍依瀏覽器追蹤偏好設定）' }}</p>
+        <form method="post" action="/analytics/preferences">
+          {% if request.cookies.get('herset_analytics_optout') == '1' %}<button class="btn" name="choice" value="on">恢復官網統計</button>
+          {% else %}<button class="btn" name="choice" value="off">停用此瀏覽器的官網統計</button>{% endif %}
+        </form>
+      </div>
       <h2 id="share">五、第三方或國際傳輸</h2>
       <p>
         在達成前述目的之必要範圍內，我們可能與支付、物流、雲端、分析或行銷等供應商共享資料，並以契約要求其遵守保密及資訊安全義務。
