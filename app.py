@@ -550,6 +550,10 @@ def _refresh_wallet_badge(member_id: str) -> None:
 @app.before_request
 def _ensure_wallet_badge():
     # Static assets don't display balances; real pages/checkout still refresh.
+    # The standalone admin dashboard has no member wallet badge. Order wallet
+    # usage is still loaded live by admin_dashboard when viewing orders.
+    if request.path == "/admin0363/dashboard":
+        return None
     if request.endpoint == "static" or request.path in ("/favicon.ico", "/analytics/collect"):
         return None
     mid = session.get("member_id")
@@ -948,381 +952,400 @@ def admin_dashboard():
     tab = request.args.get("tab", "products")
     selected_categories = request.args.getlist("category[]")
 
-    # === 商品：搜尋 + 分頁 ===
-    product_keyword = request.args.get("product_keyword", "").lower()
-    product_page = int(request.args.get("page", 1))
-    product_page_size = int(request.args.get("page_size", 10))
-    product_start = (product_page - 1) * product_page_size
-    product_end = product_start + product_page_size
+    # Only the requested tab needs full records. Keep empty values for the
+    # existing template/JavaScript so navigation and forms remain unchanged.
+    if tab not in ("products", "members", "orders", "messages"):
+        tab = "products"
+    products, members, orders, paged_messages, all_messages = [], [], [], [], []
+    product_page = member_page = order_page = msg_page = 1
+    product_page_size, member_page_size = 10, 5
+    product_total_pages = member_total_pages = msg_total_pages = 1
+    product_total_count = member_total_count = order_total_count = 0
+    unshipped_count = unreplied_count = 0
+    category_counts, selected_category_counts = {}, {}
 
-    product_query = supabase.table("products").select("*")
-    if selected_categories:
-        filters = [f"categories.cs.{json.dumps([cat])}" for cat in selected_categories]
-        product_query = product_query.or_(",".join(filters))
+    if tab == "products":
+        # === 商品：搜尋 + 分頁 ===
+        product_keyword = request.args.get("product_keyword", "").lower()
+        product_page = int(request.args.get("page", 1))
+        product_page_size = int(request.args.get("page_size", 10))
+        product_start = (product_page - 1) * product_page_size
+        product_end = product_start + product_page_size
 
-    all_products = product_query.execute().data or []
-    if product_keyword:
-        all_products = [p for p in all_products if product_keyword in (p.get("name") or "").lower()]
+        product_query = supabase.table("products").select("*")
+        if selected_categories:
+            filters = [f"categories.cs.{json.dumps([cat])}" for cat in selected_categories]
+            product_query = product_query.or_(",".join(filters))
 
-    # 分類數量與合計
-    category_counts = {}
-    for p in all_products:
-        for c in (p.get("categories") or []):
-            category_counts[c] = category_counts.get(c, 0) + 1
+        all_products = product_query.execute().data or []
+        if product_keyword:
+            all_products = [p for p in all_products if product_keyword in (p.get("name") or "").lower()]
 
-    if selected_categories:
-        selected_category_counts = {c: category_counts.get(c, 0) for c in selected_categories}
-        product_total_count = len(all_products)
-    else:
-        selected_category_counts = {}
-        product_total_count = len(all_products)
+        # 分類數量與合計
+        category_counts = {}
+        for p in all_products:
+            for c in (p.get("categories") or []):
+                category_counts[c] = category_counts.get(c, 0) + 1
 
-    product_total_pages = max(1, (product_total_count + product_page_size - 1) // product_page_size)
-    products = all_products[product_start:product_end]
+        if selected_categories:
+            selected_category_counts = {c: category_counts.get(c, 0) for c in selected_categories}
+            product_total_count = len(all_products)
+        else:
+            selected_category_counts = {}
+            product_total_count = len(all_products)
 
-    for p in products:
-        normalized_options = normalize_product_options(p.get("options"))
-        p["options"] = normalized_options
-        p["has_required_spec"] = len(normalized_options) > 0
+        product_total_pages = max(1, (product_total_count + product_page_size - 1) // product_page_size)
+        products = all_products[product_start:product_end]
 
-        priced_options = [
-            opt for opt in normalized_options
-            if opt.get("price") not in (None, "")
-        ]
+        for p in products:
+            normalized_options = normalize_product_options(p.get("options"))
+            p["options"] = normalized_options
+            p["has_required_spec"] = len(normalized_options) > 0
 
-        if priced_options:
-            prices = []
+            priced_options = [
+                opt for opt in normalized_options
+                if opt.get("price") not in (None, "")
+            ]
 
-            for opt in priced_options:
-                base_price = float(opt.get("price") or 0)
-                discount_price = opt.get("discount_price")
+            if priced_options:
+                prices = []
 
-                if (
-                    discount_price not in (None, "")
-                    and float(discount_price) > 0
-                    and float(discount_price) < base_price
-                ):
-                    prices.append(float(discount_price))
-                else:
-                    prices.append(base_price)
+                for opt in priced_options:
+                    base_price = float(opt.get("price") or 0)
+                    discount_price = opt.get("discount_price")
 
-            if prices:
-                p["display_price_from"] = min(prices)
+                    if (
+                        discount_price not in (None, "")
+                        and float(discount_price) > 0
+                        and float(discount_price) < base_price
+                    ):
+                        prices.append(float(discount_price))
+                    else:
+                        prices.append(base_price)
 
-    # 取得所有 bundles 的對照，回填到 products
-    bundle_map_rows = supabase.table("bundles").select("id, shell_product_id").execute().data or []
-    shell_to_bundle = {
-        b["shell_product_id"]: b["id"]
-        for b in bundle_map_rows
-        if b.get("shell_product_id")
-    }
+                if prices:
+                    p["display_price_from"] = min(prices)
 
-    for p in products:
-        if p.get("product_type") == "bundle":
-            p["bundle_id"] = shell_to_bundle.get(p.get("id"))
+        # 取得所有 bundles 的對照，回填到 products
+        bundle_map_rows = supabase.table("bundles").select("id, shell_product_id").execute().data or []
+        shell_to_bundle = {
+            b["shell_product_id"]: b["id"]
+            for b in bundle_map_rows
+            if b.get("shell_product_id")
+        }
 
-    # === 會員 ===
-    members = (
-        supabase.table("members")
-        .select("id, account, username, name, phone, email, address, note, created_at, oauth_provider")
-        .order("created_at", desc=True)
-        .execute()
-        .data
-        or []
-    )
+        for p in products:
+            if p.get("product_type") == "bundle":
+                p["bundle_id"] = shell_to_bundle.get(p.get("id"))
 
-    member_total_count = len(members)
+    if tab == "members":
+        # === 會員 ===
+        members = (
+            supabase.table("members")
+            .select("id, account, username, name, phone, email, address, note, created_at, oauth_provider")
+            .order("created_at", desc=True)
+            .execute()
+            .data
+            or []
+        )
 
-    for m in members:
-        try:
-            if m.get("created_at"):
-                utc_dt = parser.parse(m["created_at"])
-                m["created_at"] = utc_dt.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S")
-        except Exception:
-            m["created_at"] = m.get("created_at", "—")
+        member_total_count = len(members)
 
-    member_keyword = request.args.get("member_keyword", "").lower()
-    if member_keyword:
-        members = [
-            m for m in members
-            if member_keyword in (m.get("account") or "").lower()
-            or member_keyword in (m.get("name") or "").lower()
-            or member_keyword in (m.get("username") or "").lower()
-            or member_keyword in (m.get("phone") or "").lower()
-            or member_keyword in (m.get("email") or "").lower()
-        ]
+        for m in members:
+            try:
+                if m.get("created_at"):
+                    utc_dt = parser.parse(m["created_at"])
+                    m["created_at"] = utc_dt.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S")
+            except Exception:
+                m["created_at"] = m.get("created_at", "—")
 
-    member_page = int(request.args.get("member_page", 1))
-    member_page_size = int(request.args.get("member_page_size", 5))
-    member_total_count_filtered = len(members)
-    member_total_pages = max(1, (member_total_count_filtered + member_page_size - 1) // member_page_size)
-    member_start = (member_page - 1) * member_page_size
-    member_end = member_start + member_page_size
-    members = members[member_start:member_end]
+        member_keyword = request.args.get("member_keyword", "").lower()
+        if member_keyword:
+            members = [
+                m for m in members
+                if member_keyword in (m.get("account") or "").lower()
+                or member_keyword in (m.get("name") or "").lower()
+                or member_keyword in (m.get("username") or "").lower()
+                or member_keyword in (m.get("phone") or "").lower()
+                or member_keyword in (m.get("email") or "").lower()
+            ]
 
-    # === 訂單 ===
-    order_page = int(request.args.get("order_page", 1))
-    order_page_size = int(request.args.get("order_page_size", 20))
-    order_start = (order_page - 1) * order_page_size
-    order_end = order_start + order_page_size - 1
+        member_page = int(request.args.get("member_page", 1))
+        member_page_size = int(request.args.get("member_page_size", 5))
+        member_total_count_filtered = len(members)
+        member_total_pages = max(1, (member_total_count_filtered + member_page_size - 1) // member_page_size)
+        member_start = (member_page - 1) * member_page_size
+        member_end = member_start + member_page_size
+        members = members[member_start:member_end]
 
-    order_total_res = supabase.table("orders").select("id", count="exact").execute()
-    order_total_count = order_total_res.count or 0
+    if tab == "orders":
+        # === 訂單 ===
+        order_page = int(request.args.get("order_page", 1))
+        order_page_size = int(request.args.get("order_page_size", 20))
+        order_start = (order_page - 1) * order_page_size
+        order_end = order_start + order_page_size - 1
 
-    orders_raw = (
-        supabase.table("orders")
-        .select("*")
-        .order("created_at", desc=True)
-        .range(order_start, order_end)
-        .execute()
-        .data
-        or []
-    )
+        orders_result = (
+            supabase.table("orders")
+            .select("*", count="exact")
+            .order("created_at", desc=True)
+            .range(order_start, order_end)
+            .execute()
+        )
+        orders_raw = orders_result.data or []
+        order_total_count = orders_result.count or 0
 
-    order_ids = [o["id"] for o in orders_raw]
-    member_ids = list({o["member_id"] for o in orders_raw if o.get("member_id")})
+        order_ids = [o["id"] for o in orders_raw]
+        member_ids = list({o["member_id"] for o in orders_raw if o.get("member_id")})
 
-    # === 一頁式訂單 / 團購主顯示資料 ===
-    affiliate_codes = list({
-        (o.get("affiliate_code") or "").strip()
-        for o in orders_raw
-        if (o.get("affiliate_code") or "").strip()
-    })
+        # === 一頁式訂單 / 團購主顯示資料 ===
+        affiliate_codes = list({
+            (o.get("affiliate_code") or "").strip()
+            for o in orders_raw
+            if (o.get("affiliate_code") or "").strip()
+        })
 
-    affiliate_code_keys = {
-        code.upper()
-        for code in affiliate_codes
-        if code
-    }
+        affiliate_code_keys = {
+            code.upper()
+            for code in affiliate_codes
+            if code
+        }
 
-    affiliate_map = {}
-    if affiliate_code_keys:
-        try:
-            affiliate_rows = (
-                supabase.table("affiliates")
-                .select("code, name")
+        affiliate_map = {}
+        if affiliate_code_keys:
+            try:
+                affiliate_rows = (
+                    supabase.table("affiliates")
+                    .select("code, name")
+                    .execute()
+                    .data
+                    or []
+                )
+
+                affiliate_map = {
+                    (a.get("code") or "").strip().upper(): (a.get("name") or "").strip()
+                    for a in affiliate_rows
+                    if (a.get("code") or "").strip().upper() in affiliate_code_keys
+                }
+
+            except Exception as e:
+                app.logger.warning(f"[admin orders] load affiliate names failed: {e}")
+                affiliate_map = {}
+
+        wallet_used_map = {}
+        if order_ids:
+            wc_rows = (
+                supabase.table("wallet_credits")
+                .select("related_order_id, amount_cents")
+                .in_("related_order_id", order_ids)
                 .execute()
                 .data
                 or []
             )
 
-            affiliate_map = {
-                (a.get("code") or "").strip().upper(): (a.get("name") or "").strip()
-                for a in affiliate_rows
-                if (a.get("code") or "").strip().upper() in affiliate_code_keys
+            for r in wc_rows:
+                oid = r.get("related_order_id")
+                if not oid:
+                    continue
+
+                amt = int(r.get("amount_cents") or 0)
+                cur = wallet_used_map.get(oid, 0)
+
+                if amt < 0:
+                    cur += (-amt)
+                else:
+                    cur -= amt
+
+                wallet_used_map[oid] = max(0, cur)
+
+        order_items = []
+        if order_ids:
+            order_items = (
+                supabase.table("order_items")
+                .select("*")
+                .in_("order_id", order_ids)
+                .execute()
+                .data
+                or []
+            )
+
+        members_res = []
+        if member_ids:
+            members_res = (
+                supabase.table("members")
+                .select("id, account, name, phone, address")
+                .in_("id", member_ids)
+                .execute()
+                .data
+                or []
+            )
+
+        member_dict = {m["id"]: m for m in members_res}
+
+        item_group = {}
+        for item in order_items:
+            item_group.setdefault(item["order_id"], []).append({
+                "product_name": item.get("product_name"),
+                "qty": item.get("qty"),
+                "price": item.get("price"),
+                "option": item.get("option", "")
+            })
+
+        orders = []
+
+        for o in orders_raw:
+            o["items"] = item_group.get(o["id"], [])
+            member = member_dict.get(o.get("member_id"))
+
+            receiver_name = (
+                o.get("receiver_name")
+                or o.get("guest_name")
+                or (member.get("name") if member else None)
+                or "訪客"
+            )
+
+            receiver_phone = (
+                o.get("receiver_phone")
+                or o.get("guest_phone")
+                or (member.get("phone") if member else None)
+                or "—"
+            )
+
+            receiver_address = (
+                o.get("receiver_address")
+                or o.get("shipping_address")
+                or o.get("store_address")
+                or o.get("cvs_store_address")
+                or o.get("cvs_store_name")
+                or o.get("store_name")
+                or o.get("guest_address")
+                or (member.get("address") if member else None)
+                or "—"
+            )
+
+            affiliate_code = (o.get("affiliate_code") or "").strip()
+            affiliate_code_key = affiliate_code.upper()
+            affiliate_name = affiliate_map.get(affiliate_code_key, "")
+
+            is_landing_order = bool(o.get("landing_page_id"))
+
+            o["order_source"] = "一頁式網頁" if is_landing_order else "一般商城"
+            o["affiliate_code_text"] = affiliate_code or "—"
+            o["affiliate_name_text"] = affiliate_name or ("未指定" if is_landing_order else "—")
+
+            o["member"] = {
+                "account": member.get("account") if member else "guest",
+                "name": receiver_name,
+                "phone": receiver_phone,
+                "address": receiver_address,
             }
 
-        except Exception as e:
-            app.logger.warning(f"[admin orders] load affiliate names failed: {e}")
-            affiliate_map = {}
+            o["is_new"] = bool(o.get("status") != "shipped" and not session.get("seen_orders"))
 
-    wallet_used_map = {}
-    if order_ids:
-        wc_rows = (
-            supabase.table("wallet_credits")
-            .select("related_order_id, amount_cents")
-            .in_("related_order_id", order_ids)
-            .execute()
-            .data
-            or []
+            try:
+                utc_dt = parser.parse(o["created_at"])
+                o["created_local"] = utc_dt.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S")
+            except Exception:
+                o["created_local"] = o.get("created_at")
+
+            o["wallet_used_cents"] = int(wallet_used_map.get(o["id"], 0))
+            o["wallet_used_nt"] = o["wallet_used_cents"] // 100
+
+            orders.append(o)
+
+        unshipped_count = sum(
+            1 for o in orders
+            if o.get("status") in (None, "pending", "paid")
         )
 
-        for r in wc_rows:
-            oid = r.get("related_order_id")
-            if not oid:
-                continue
+    if tab == "messages":
+        # === 留言 + 分頁 ===
+        reply_status = request.args.get("reply_status", "all")
+        msg_type = request.args.get("type", "")
+        msg_keyword = request.args.get("keyword", "").lower()
+        msg_page = int(request.args.get("msg_page", 1))
+        msg_page_size = int(request.args.get("msg_page_size", 10))
 
-            amt = int(r.get("amount_cents") or 0)
-            cur = wallet_used_map.get(oid, 0)
-
-            if amt < 0:
-                cur += (-amt)
-            else:
-                cur -= amt
-
-            wallet_used_map[oid] = max(0, cur)
-
-    order_items = []
-    if order_ids:
-        order_items = (
-            supabase.table("order_items")
+        all_messages = (
+            supabase.table("messages")
             .select("*")
-            .in_("order_id", order_ids)
+            .order("created_at", desc=True)
             .execute()
             .data
             or []
         )
 
-    members_res = []
-    if member_ids:
-        members_res = (
-            supabase.table("members")
-            .select("id, account, name, phone, address")
-            .in_("id", member_ids)
-            .execute()
-            .data
-            or []
-        )
+        member_ids2 = list({m["member_id"] for m in all_messages if m.get("member_id")})
+        name_map = {}
 
-    member_dict = {m["id"]: m for m in members_res}
+        if member_ids2:
+            members_res2 = (
+                supabase.table("members")
+                .select("id, name")
+                .in_("id", member_ids2)
+                .execute()
+                .data
+                or []
+            )
+            name_map = {m["id"]: m["name"] for m in members_res2}
 
-    item_group = {}
-    for item in order_items:
-        item_group.setdefault(item["order_id"], []).append({
-            "product_name": item.get("product_name"),
-            "qty": item.get("qty"),
-            "price": item.get("price"),
-            "option": item.get("option", "")
-        })
+        for m in all_messages:
+            m["member_name"] = name_map.get(m.get("member_id"), "未知")
+            m["is_new"] = bool(not m.get("is_replied") and not session.get("seen_messages"))
 
-    orders = []
+            try:
+                utc_dt = parser.parse(m["created_at"])
+                m["local_created_at"] = utc_dt.astimezone(tz).strftime("%Y-%m-%d %H:%M")
+            except Exception:
+                m["local_created_at"] = m.get("created_at")
 
-    for o in orders_raw:
-        o["items"] = item_group.get(o["id"], [])
-        member = member_dict.get(o.get("member_id"))
+        unreplied_count = sum(1 for m in all_messages if not m.get("is_replied"))
 
-        receiver_name = (
-            o.get("receiver_name")
-            or o.get("guest_name")
-            or (member.get("name") if member else None)
-            or "訪客"
-        )
+        filtered_messages = []
 
-        receiver_phone = (
-            o.get("receiver_phone")
-            or o.get("guest_phone")
-            or (member.get("phone") if member else None)
-            or "—"
-        )
+        for m in all_messages:
+            match_status = (
+                reply_status == "all"
+                or (reply_status == "replied" and m.get("is_replied"))
+                or (reply_status == "unreplied" and not m.get("is_replied"))
+            )
+            match_type = (not msg_type) or (m.get("type") == msg_type)
+            match_name = (not msg_keyword) or (msg_keyword in (m.get("member_name") or "").lower())
 
-        receiver_address = (
-            o.get("receiver_address")
-            or o.get("shipping_address")
-            or o.get("store_address")
-            or o.get("cvs_store_address")
-            or o.get("cvs_store_name")
-            or o.get("store_name")
-            or o.get("guest_address")
-            or (member.get("address") if member else None)
-            or "—"
-        )
+            if match_status and match_type and match_name:
+                filtered_messages.append(m)
 
-        affiliate_code = (o.get("affiliate_code") or "").strip()
-        affiliate_code_key = affiliate_code.upper()
-        affiliate_name = affiliate_map.get(affiliate_code_key, "")
+        msg_total_count = len(filtered_messages)
+        msg_total_pages = max(1, (msg_total_count + msg_page_size - 1) // msg_page_size)
+        msg_start = (msg_page - 1) * msg_page_size
+        msg_end = msg_start + msg_page_size
+        paged_messages = filtered_messages[msg_start:msg_end]
 
-        is_landing_order = bool(o.get("landing_page_id"))
-
-        o["order_source"] = "一頁式網頁" if is_landing_order else "一般商城"
-        o["affiliate_code_text"] = affiliate_code or "—"
-        o["affiliate_name_text"] = affiliate_name or ("未指定" if is_landing_order else "—")
-
-        o["member"] = {
-            "account": member.get("account") if member else "guest",
-            "name": receiver_name,
-            "phone": receiver_phone,
-            "address": receiver_address,
-        }
-
-        o["is_new"] = bool(o.get("status") != "shipped" and not session.get("seen_orders"))
-
-        try:
-            utc_dt = parser.parse(o["created_at"])
-            o["created_local"] = utc_dt.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S")
-        except Exception:
-            o["created_local"] = o.get("created_at")
-
-        o["wallet_used_cents"] = int(wallet_used_map.get(o["id"], 0))
-        o["wallet_used_nt"] = o["wallet_used_cents"] // 100
-
-        orders.append(o)
-
-    unshipped_count = sum(
-        1 for o in orders
-        if o.get("status") in (None, "pending", "paid")
-    )
-
-    # === 留言 + 分頁 ===
-    reply_status = request.args.get("reply_status", "all")
-    msg_type = request.args.get("type", "")
-    msg_keyword = request.args.get("keyword", "").lower()
-    msg_page = int(request.args.get("msg_page", 1))
-    msg_page_size = int(request.args.get("msg_page_size", 10))
-
-    all_messages = (
-        supabase.table("messages")
-        .select("*")
-        .order("created_at", desc=True)
-        .execute()
-        .data
-        or []
-    )
-
-    member_ids2 = list({m["member_id"] for m in all_messages if m.get("member_id")})
-    name_map = {}
-
-    if member_ids2:
-        members_res2 = (
-            supabase.table("members")
-            .select("id, name")
-            .in_("id", member_ids2)
-            .execute()
-            .data
-            or []
-        )
-        name_map = {m["id"]: m["name"] for m in members_res2}
-
-    for m in all_messages:
-        m["member_name"] = name_map.get(m.get("member_id"), "未知")
-        m["is_new"] = bool(not m.get("is_replied") and not session.get("seen_messages"))
-
-        try:
-            utc_dt = parser.parse(m["created_at"])
-            m["local_created_at"] = utc_dt.astimezone(tz).strftime("%Y-%m-%d %H:%M")
-        except Exception:
-            m["local_created_at"] = m.get("created_at")
-
-    unreplied_count = sum(1 for m in all_messages if not m.get("is_replied"))
-
-    filtered_messages = []
-
-    for m in all_messages:
-        match_status = (
-            reply_status == "all"
-            or (reply_status == "replied" and m.get("is_replied"))
-            or (reply_status == "unreplied" and not m.get("is_replied"))
-        )
-        match_type = (not msg_type) or (m.get("type") == msg_type)
-        match_name = (not msg_keyword) or (msg_keyword in (m.get("member_name") or "").lower())
-
-        if match_status and match_type and match_name:
-            filtered_messages.append(m)
-
-    msg_total_count = len(filtered_messages)
-    msg_total_pages = max(1, (msg_total_count + msg_page_size - 1) // msg_page_size)
-    msg_start = (msg_page - 1) * msg_page_size
-    msg_end = msg_start + msg_page_size
-    paged_messages = filtered_messages[msg_start:msg_end]
-
+    # Preserve navigation alerts without loading unrelated customer records.
     new_order_alert = any(o.get("status") in ("pending", "paid") for o in orders)
+    if tab != "orders" and not session.get("seen_orders"):
+        alert_page = int(request.args.get("order_page", 1))
+        alert_size = int(request.args.get("order_page_size", 20))
+        alert_start = (alert_page - 1) * alert_size
+        alert_orders = (
+            supabase.table("orders").select("status")
+            .order("created_at", desc=True)
+            .range(alert_start, alert_start + alert_size - 1)
+            .execute().data or []
+        )
+        new_order_alert = any(o.get("status") in ("pending", "paid") for o in alert_orders)
     new_message_alert = any(not m.get("is_replied") for m in all_messages)
+    if tab != "messages" and not session.get("seen_messages"):
+        new_message_alert = bool(
+            supabase.table("messages").select("id")
+            .or_("is_replied.eq.false,is_replied.is.null").limit(1)
+            .execute().data
+        )
     show_order_alert = new_order_alert and not session.get("seen_orders")
     show_message_alert = new_message_alert and not session.get("seen_messages")
 
+    # Recipient lookup already uses /members/search on demand.
     member_options = []
-    if tab == "messages":
-        try:
-            member_options = (
-                supabase.table("members")
-                .select("id, name, account, email")
-                .order("created_at", desc=True)
-                .limit(5000)
-                .execute()
-                .data
-                or []
-            )
-        except Exception:
-            member_options = []
 
     question_types = ["商品問題", "訂單問題", "其他"]
 
@@ -7190,6 +7213,7 @@ def check_member_messages():
     # 1) 跳過靜態與健康檢查路徑，避免不必要查詢
     p = request.path or ""
     if (
+        p == "/admin0363/dashboard" or
         p.startswith("/static/") or p == "/favicon.ico" or
         p.startswith("/health") or p.startswith("/ping") or p == "/analytics/collect"
     ):
