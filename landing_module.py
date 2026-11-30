@@ -664,6 +664,7 @@ def register_landing_module(app, supabase, TW, generate_merchant_trade_no):
 
         session["current_trade_no"] = merchant_trade_no
         session["pending_order_id"] = order_id
+        session["meta_checkout_order_id"] = order_id
 
         return jsonify({
             "ok": True,

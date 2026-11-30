@@ -30,6 +30,7 @@ from line_notify import send_line_message_notify
 
 from landing_module import register_landing_module
 from homepage_cache import PublicDataCache
+from meta_tracking import session_purchase
 
 _homepage_products_cache = PublicDataCache(30)
 _homepage_bundles_cache = PublicDataCache(30)
@@ -4625,6 +4626,7 @@ def checkout():
     session['cart'] = []
     session.pop('cart_discount', None)
     session['current_trade_no'] = merchant_trade_no
+    session['meta_checkout_order_id'] = order_id
     session.pop('checkout_address', None)
 
     # 9) 導向選擇付款頁
@@ -4931,6 +4933,9 @@ def process_payment():
         "phone": prof.get("phone"),
         "total": order.get("total_amount")
     }
+
+    # Analytics context only; payment amounts/status and wallet logic are unchanged.
+    session["meta_checkout_order_id"] = order["id"]
 
     # 7) 依付款方式分流
     if method == "linepay":
@@ -5304,7 +5309,24 @@ def linepay_check_and_confirm():
 @app.route('/thank_you')
 @app.route('/thank-you')
 def thank_you():
-    return render_template("thank_you.html")
+    purchase = None
+    try:
+        purchase = session_purchase(supabase, session)
+    except Exception:
+        app.logger.warning("[meta] purchase lookup unavailable")
+    return render_template("thank_you.html", meta_purchase=purchase)
+
+
+@app.route('/meta/purchase-status')
+def meta_purchase_status():
+    purchase = None
+    try:
+        purchase = session_purchase(supabase, session)
+    except Exception:
+        app.logger.warning("[meta] purchase lookup unavailable")
+    response = jsonify({"purchase": purchase})
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 #後台訂單狀態修改
