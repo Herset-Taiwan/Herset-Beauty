@@ -30,6 +30,7 @@ from line_notify import send_line_message_notify
 
 from landing_module import register_landing_module
 from homepage_cache import PublicDataCache
+from seo_support import register_seo, public_sitemap
 from meta_tracking import session_purchase
 from ad_analytics import bp as ad_analytics_bp, link_order as link_ad_order
 
@@ -72,6 +73,7 @@ load_dotenv()
 # --- after load_dotenv() ---
 app = Flask(__name__, static_folder="static", template_folder="templates")
 app.register_blueprint(ad_analytics_bp)
+register_seo(app)
 
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -833,7 +835,15 @@ def robots():
 
 @app.route('/sitemap.xml')
 def sitemap():
-    return send_from_directory('.', 'sitemap.xml')
+    try:
+        xml = public_sitemap(supabase)
+    except Exception:
+        app.logger.warning("Public sitemap catalog unavailable")
+        return Response("Sitemap temporarily unavailable", status=503,
+                        headers={"Retry-After": "300"}, mimetype="text/plain")
+    # Cache only catalog bytes inside the process, never session response headers.
+    return Response(xml, mimetype="application/xml",
+                    headers={"Cache-Control": "private, max-age=0"})
 
 @app.route('/googlee43955748321cd00.html')
 def google_verify():

@@ -2,14 +2,14 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
-  <title>{% block title %}HERSET 官方網站｜天然保養 × 品味生活{% endblock %}</title>
+  <title>{% block title %}{{ page_seo.title if page_seo is defined else 'HERSET 官方網站｜天然保養 × 品味生活' }}{% endblock %}</title>
 
   <!-- SEO -->
-  <meta name="description" content="HERSET 專注於私密護理、身體保養與香氛，打造簡約自然的保養生活美學。">
+  {% set seo = page_seo|default({}) %}
+  {% include '_seo_head.html' %}
   <meta name="keywords" content="HERSET, 天然保養, 私密處清潔, 身體乳, 香氛, 品味生活, 美學品牌">
 
   <!-- Canonical -->
-  <link rel="canonical" href="https://herset.co{{ request.path }}">
 
   <!-- Facebook驗證 -->
   <meta name="facebook-domain-verification" content="17f0kv0wymgd6yeeb5xxmoqgqyw6sk" />
@@ -23,7 +23,7 @@
     "@context": "https://schema.org",
     "@type": "Organization",
     "name": "HERSET",
-    "url": "https://www.herset.co",
+    "url": "https://herset.co",
     "logo": "https://herset.co/static/uploads/logo_0.png"
   }
   </script>

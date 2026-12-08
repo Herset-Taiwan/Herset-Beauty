@@ -1,0 +1,21 @@
+{# Metadata only: no visible content or checkout scripts. All values escaped. #}
+<meta name="description" content="{{ seo.get('description', 'HERSET 專注於私密護理、身體保養與香氛，打造簡約自然的保養生活美學。') }}">
+<link rel="canonical" href="{{ seo.get('canonical', 'https://herset.co' ~ request.path) }}">
+<meta property="og:locale" content="zh_TW">
+<meta property="og:site_name" content="HERSET 呵設">
+<meta property="og:type" content="{{ seo.get('type', 'website') }}">
+<meta property="og:title" content="{{ seo.get('title', 'HERSET 呵設官方網站') }}">
+<meta property="og:description" content="{{ seo.get('description', '') }}">
+<meta property="og:url" content="{{ seo.get('canonical', 'https://herset.co' ~ request.path) }}">
+{% if seo.get('image') %}
+<meta property="og:image" content="{{ seo['image'] }}">
+{% endif %}
+<meta name="twitter:card" content="{{ 'summary_large_image' if seo.get('image') else 'summary' }}">
+<meta name="twitter:title" content="{{ seo.get('title', 'HERSET 呵設官方網站') }}">
+<meta name="twitter:description" content="{{ seo.get('description', '') }}">
+{% if seo.get('image') %}
+<meta name="twitter:image" content="{{ seo['image'] }}">
+{% endif %}
+{% if seo.get('structured_data') %}
+<script type="application/ld+json">{{ seo['structured_data']|tojson }}</script>
+{% endif %}

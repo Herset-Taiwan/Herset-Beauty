@@ -2,7 +2,9 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
-  <title>{{ product['name'] }} - HERSET BEAUTY</title>
+  {% set seo = product_seo(product, bundle|default(none)) if product_seo is defined else {} %}
+  <title>{{ seo.get('title', product['name'] ~ ' - HERSET BEAUTY') }}</title>
+  {% include '_seo_head.html' %}
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <style>
 
